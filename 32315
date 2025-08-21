@@ -1,0 +1,500 @@
+# pnpm-workspace.yaml
+packages:
+  - "apps/*"
+  - "packages/*"
+
+# package.json
+{
+  "name": "veggie-wars",
+  "private": true,
+  "version": "0.1.0",
+  "packageManager": "pnpm@9.0.0",
+  "scripts": {
+    "dev": "concurrently -n API,WEB,WORKER -c green,cyan,magenta \"pnpm -C apps/api dev\" \"pnpm -C apps/web dev\" \"pnpm -C apps/worker dev\"",
+    "build": "pnpm -C apps/api build && pnpm -C apps/web build && pnpm -C apps/worker build",
+    "start": "pnpm -C apps/api start & pnpm -C apps/web start & pnpm -C apps/worker start",
+    "prisma:migrate": "pnpm -C apps/api prisma:migrate",
+    "prisma:seed": "pnpm -C apps/api prisma:seed"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  }
+}
+
+# .env.example
+DATABASE_URL=postgresql://postgres:postgres@localhost:5432/veggie
+JWT_SECRET=changeme123
+REDIS_URL=redis://localhost:6379
+API_PORT=4000
+WEB_PORT=3000
+NODE_ENV=development
+NEXT_PUBLIC_API_URL=http://localhost:4000
+
+# README.md
+# Veggie Wars (MVP)
+Boot locally:
+1) `cp .env.example .env`
+2) `pnpm i`
+3) Start Postgres/Redis (docker or local).
+4) `pnpm prisma:migrate`
+5) `pnpm prisma:seed`
+6) `pnpm dev` → http://localhost:3000
+
+# prisma/schema.prisma
+generator client { provider = "prisma-client-js" }
+datasource db { provider = "postgresql" url = env("DATABASE_URL") }
+
+enum Faction { SPROUT ROOT }
+enum Rarity { COMMON UNCOMMON RARE EPIC }
+enum Slot { WEAPON HELMET CHEST GLOVES BOOTS RING AMULET }
+enum JobStatus { STARTED COMPLETED CANCELLED }
+enum DuelResult { ATTACKER_WIN DEFENDER_WIN DRAW }
+
+model User { id String @id @default(cuid()) email String @unique hash String createdAt DateTime @default(now()) character Character? sessions Session[] }
+model Session { id String @id @default(cuid()) userId String user User @relation(fields: [userId], references: [id]) token String @unique expiresAt DateTime }
+model Character { id String @id @default(cuid()) userId String @unique user User @relation(fields: [userId], references: [id]) name String @unique faction Faction level Int @default(1) xp Int @default(0) gold Int @default(0) gems Int @default(0) stamina Int @default(10) energy Int @default(100) str Int @default(5) agi Int @default(5) sta Int @default(5) int_ Int @default(5) @map("int") rating Int @default(1000) clanId String? clan Clan? @relation(fields: [clanId], references: [id]) inventory InventoryItem[] equipped Equipped? logs Log[] }
+model Equipped { id String @id @default(cuid()) character Character @relation(fields: [characterId], references: [id]) characterId String @unique weaponId String? helmetId String? chestId String? glovesId String? bootsId String? ringId String? amuletId String? }
+model ItemDef { id String @id @default(cuid()) name String slot Slot rarity Rarity ap Int @default(0) str Int @default(0) agi Int @default(0) sta Int @default(0) int_ Int @default(0) @map("int") armor Int @default(0) critPct Float @default(0) unique Boolean @default(false) }
+model InventoryItem { id String @id @default(cuid()) charId String character Character @relation(fields: [charId], references: [id]) defId String def ItemDef @relation(fields: [defId], references: [id]) bound Boolean @default(false) createdAt DateTime @default(now()) equippedIn Slot? }
+model Duel { id String @id @default(cuid()) attackerId String defenderId String result DuelResult rounds Int seed Int createdAt DateTime @default(now()) }
+model Job { id String @id @default(cuid()) charId String character Character @relation(fields: [charId], references: [id]) name String startedAt DateTime endsAt DateTime status JobStatus rewardGold Int rewardXp Int }
+model Clan { id String @id @default(cuid()) name String @unique createdAt DateTime @default(now()) members Character[] bankGold Int @default(0) }
+model QuestProgress { id String @id @default(cuid()) charId String key String progress Int @default(0) target Int periodEnd DateTime }
+model AuctionListing { id String @id @default(cuid()) sellerId String itemId String buyout Int endsAt DateTime sold Boolean @default(false) }
+model Log { id String @id @default(cuid()) charId String type String payload Json createdAt DateTime @default(now()) }
+
+# prisma/seed.ts
+import { PrismaClient } from '@prisma/client';
+const prisma = new PrismaClient();
+async function main() {
+  const items = [
+    {name:"Twig Spear", slot:"WEAPON", rarity:"COMMON", ap:8},
+    {name:"Leaf Cap", slot:"HELMET", rarity:"COMMON", armor:2},
+    {name:"Bark Breastplate", slot:"CHEST", rarity:"UNCOMMON", armor:5, sta:2},
+  ];
+  for (const it of items) {
+    await prisma.itemDef.upsert({ where: { name: it.name }, update: it, create: it as any });
+  }
+  console.log("Seeded items:", items.length);
+}
+main().finally(()=>prisma.$disconnect());
+
+# apps/api/package.json
+{
+  "name": "@veggie/api",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "prisma:migrate": "prisma migrate dev --name init",
+    "prisma:seed": "ts-node --esm ../../prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.16.1",
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.6",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "jsonwebtoken": "^9.0.2",
+    "seedrandom": "^3.0.5",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "prisma": "^5.16.1",
+    "ts-node": "^10.9.2",
+    "tsx": "^4.7.0",
+    "typescript": "^5.4.5"
+  }
+}
+
+# apps/api/tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "outDir": "dist",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "resolveJsonModule": true
+  },
+  "include": ["src"]
+}
+
+# apps/api/src/db.ts
+import { PrismaClient } from "@prisma/client";
+export const prisma = new PrismaClient();
+
+# apps/api/src/derive.ts
+export function derived(char: { sta:number; str:number; agi:number; }) {
+  const HP = 100 + 12*char.sta;
+  const AP = 10 + 3*char.str;
+  const Crit = Math.min(0.30, 0.02 + 0.05*char.agi/100); // 2% + 0.05*AGI
+  const Dodge = Math.min(0.25, 0.01 + 0.04*char.agi/100);
+  const Block = Math.min(0.25, 0.01 + 0.04*char.sta/100);
+  return { hp:HP, ap:AP, crit:Crit, dodge:Dodge, block:Block, armor:0 };
+}
+
+# apps/api/src/duel/resolve.ts
+import seedrandom from "seedrandom";
+
+export type Stats = { hp:number; ap:number; crit:number; dodge:number; block:number; armor:number };
+
+export function resolveDuel(a: Stats, d: Stats, seed: number){
+  const rng = seedrandom(String(seed));
+  const log: any[] = [];
+  let A = {...a}, D = {...d};
+  for(let round=1; round<=10 && A.hp>0 && D.hp>0; round++){
+    attack(A, D, rng, log, `A→D`, round);
+    if(D.hp<=0) break;
+    attack(D, A, rng, log, `D→A`, round);
+  }
+  const result = A.hp===D.hp ? "DRAW" : (A.hp>D.hp? "ATTACKER_WIN":"DEFENDER_WIN");
+  return {result, rounds: log.length, log};
+}
+
+function roll(rng: seedrandom.prng, min:number, max:number){
+  return min + (max-min)*rng();
+}
+
+function attack(att: Stats, def: Stats, rng: seedrandom.prng, log:any[], tag:string, round:number){
+  if(rng() < def.dodge){ log.push({round, tag, kind:'dodge'}); return; }
+  let dmg = att.ap * roll(rng, 0.85, 1.15);
+  const crit = rng() < att.crit; if(crit) dmg *= 1.5;
+  const blocked = rng() < def.block; if(blocked) dmg *= 0.5;
+  dmg = Math.max(1, Math.floor(dmg - def.armor));
+  def.hp = Math.max(0, Math.floor(def.hp - dmg));
+  log.push({round, tag, kind:'hit', dmg, crit, blocked, defHp:def.hp});
+}
+
+# apps/api/src/auth.ts
+import { prisma } from "./db.js";
+import { Router } from "express";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import { z } from "zod";
+
+const router = Router();
+const Register = z.object({
+  email:z.string().email(),
+  password:z.string().min(6),
+  name:z.string().min(3).max(20),
+  faction:z.enum(["SPROUT","ROOT"]),
+});
+
+router.post("/register", async (req, res) => {
+  try{
+    const body = Register.parse(req.body);
+    const exists = await prisma.user.findUnique({ where: { email: body.email }});
+    if(exists) return res.status(409).json({error:"Email in use"});
+    const hash = await bcrypt.hash(body.password, 10);
+    const user = await prisma.user.create({ data: { email: body.email, hash }});
+    const char = await prisma.character.create({ data: {
+      userId: user.id, name: body.name, faction: body.faction as any
+    }});
+    const token = jwt.sign({ uid:user.id }, process.env.JWT_SECRET || "changeme", { expiresIn:"7d" });
+    res.cookie("token", token, { httpOnly:true, sameSite:"lax" });
+    res.json({ token, userId: user.id, charId: char.id });
+  }catch(e:any){
+    res.status(400).json({error:e.message});
+  }
+});
+
+const Login = z.object({ email:z.string().email(), password:z.string().min(6) });
+
+router.post("/login", async (req, res) => {
+  const body = Login.parse(req.body);
+  const user = await prisma.user.findUnique({ where: { email: body.email }});
+  if(!user) return res.status(401).json({error:"Invalid credentials"});
+  const ok = await bcrypt.compare(body.password, user.hash);
+  if(!ok) return res.status(401).json({error:"Invalid credentials"});
+  const token = jwt.sign({ uid:user.id }, process.env.JWT_SECRET || "changeme", { expiresIn:"7d" });
+  res.cookie("token", token, { httpOnly:true, sameSite:"lax" });
+  res.json({ token });
+});
+
+export default router;
+
+# apps/api/src/mw.ts
+import jwt from "jsonwebtoken";
+import type { Request, Response, NextFunction } from "express";
+
+export function auth(req:Request, res:Response, next:NextFunction){
+  const token = (req.cookies?.token) || (req.headers.authorization?.split(" ")[1]);
+  if(!token) return res.status(401).json({error:"No token"});
+  try{
+    const data:any = jwt.verify(token, process.env.JWT_SECRET || "changeme");
+    (req as any).uid = data.uid;
+    next();
+  }catch{
+    return res.status(401).json({error:"Invalid token"});
+  }
+}
+
+# apps/api/src/server.ts
+import "dotenv/config";
+import express from "express";
+import cors from "cors";
+import cookieParser from "cookie-parser";
+import { prisma } from "./db.js";
+import authRoutes from "./auth.js";
+import { auth } from "./mw.js";
+import { derived } from "./derive.js";
+import { resolveDuel } from "./duel/resolve.js";
+
+const app = express();
+app.use(cors({ origin: ["http://localhost:3000"], credentials: true }));
+app.use(express.json());
+app.use(cookieParser());
+
+app.get("/api/health", (_,res)=>res.json({ ok:true }));
+app.use("/api/auth", authRoutes);
+
+app.get("/api/char/me", auth, async (req:any,res)=>{
+  const uid = req.uid;
+  const char = await prisma.character.findUnique({ where: { userId: uid }, include: { equipped:true }});
+  if(!char) return res.status(404).json({error:"No character"});
+  const stats = derived(char as any);
+  res.json({ char, derived: stats });
+});
+
+app.post("/api/char/allocate", auth, async (req:any,res)=>{
+  const { str=0, agi=0, sta=0, int=0 } = req.body || {};
+  const uid = req.uid;
+  const char = await prisma.character.findUnique({ where: { userId: uid }});
+  if(!char) return res.status(404).json({error:"No character"});
+  await prisma.character.update({ where:{ id: char.id }, data: { str: str, agi: agi, sta: sta, int_: int }});
+  res.json({ ok:true });
+});
+
+app.post("/api/duel/test", auth, async (req:any,res)=>{
+  const uid = req.uid;
+  const me = await prisma.character.findUnique({ where: { userId: uid }});
+  const opp = await prisma.character.findFirst({ where: { id: { not: me?.id }}}); // naive
+  if(!me || !opp) return res.status(400).json({error:"Need two characters to test"});
+  const a = derived(me as any);
+  const d = derived(opp as any);
+  const seed = Math.floor(Math.random()*1e9);
+  const result = resolveDuel(a, d, seed);
+  res.json({ seed, ...result });
+});
+
+const port = Number(process.env.API_PORT || 4000);
+app.listen(port, ()=> console.log("API on :"+port));
+
+# apps/worker/package.json
+{
+  "name": "@veggie/worker",
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "bullmq": "^4.17.0",
+    "dotenv": "^16.4.5",
+    "ioredis": "^5.4.1"
+  },
+  "devDependencies": {
+    "tsx": "^4.7.0",
+    "typescript": "^5.4.5"
+  }
+}
+
+# apps/worker/tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "outDir": "dist",
+    "strict": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true
+  },
+  "include": ["src"]
+}
+
+# apps/worker/src/index.ts
+import "dotenv/config";
+import { Queue, Worker, QueueScheduler, JobsOptions } from "bullmq";
+
+const connection = { connection: { url: process.env.REDIS_URL || "redis://localhost:6379" } };
+const timers = new Queue("timers", connection);
+new QueueScheduler("timers", connection);
+
+new Worker("timers", async job => {
+  if(job.name === "hello"){
+    console.log("Timer:", job.data.message);
+  }
+}, connection);
+
+async function demo(){
+  const opts:JobsOptions = { delay: 2000, removeOnComplete: true, removeOnFail: true };
+  await timers.add("hello", { message:"Worker online" }, opts);
+}
+demo().catch(console.error);
+console.log("Worker started");
+
+# apps/web/package.json
+{
+  "name": "@veggie/web",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev -p 3000",
+    "build": "next build",
+    "start": "next start -p 3000"
+  },
+  "dependencies": {
+    "next": "14.2.5",
+    "react": "18.2.0",
+    "react-dom": "18.2.0",
+    "isomorphic-fetch": "^3.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.4.5",
+    "@types/node": "^20.12.12",
+    "@types/react": "^18.2.79",
+    "@types/react-dom": "^18.2.25"
+  }
+}
+
+# apps/web/next.config.mjs
+/** @type {import('next').NextConfig} */
+const nextConfig = {};
+export default nextConfig;
+
+# apps/web/tsconfig.json
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "preserve",
+    "incremental": true,
+    "baseUrl": ".",
+    "paths": {}
+  },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx"],
+  "exclude": ["node_modules"]
+}
+
+# apps/web/app/layout.tsx
+export const metadata = { title: "Veggie Wars" };
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <body style={{maxWidth:960, margin:"0 auto", padding:"24px", fontFamily:"system-ui"}}>
+        <h1>Veggie Wars</h1>
+        {children}
+      </body>
+    </html>
+  );
+}
+
+# apps/web/app/page.tsx
+'use client';
+
+import { useState } from "react";
+
+const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:4000";
+
+export default function Page(){
+  const [log, setLog] = useState<any>(null);
+
+  async function register(){
+    const email = `user${Math.floor(Math.random()*10000)}@test.com`;
+    const r = await fetch(`${API}/api/auth/register`, {
+      method:"POST", headers:{ "Content-Type":"application/json" },
+      credentials: "include",
+      body: JSON.stringify({ email, password:"password", name:`Player${Math.floor(Math.random()*1000)}`, faction:"SPROUT" })
+    });
+    const data = await r.json();
+    setLog(data);
+  }
+
+  async function me(){
+    const r = await fetch(`${API}/api/char/me`, { credentials: "include" });
+    const data = await r.json();
+    setLog(data);
+  }
+
+  async function duel(){
+    const r = await fetch(`${API}/api/duel/test`, { method:"POST", credentials:"include" });
+    const data = await r.json();
+    setLog(data);
+  }
+
+  return (
+    <div style={{display:"grid", gap:16}}>
+      <p>API: {API}</p>
+      <div style={{display:"flex", gap:8}}>
+        <button onClick={register}>Quick Register</button>
+        <button onClick={me}>My Character</button>
+        <button onClick={duel}>Test Duel</button>
+      </div>
+      <pre style={{background:"#111", color:"#0f0", padding:16, borderRadius:8, overflow:"auto", maxHeight:400}}>{JSON.stringify(log, null, 2)}</pre>
+    </div>
+  );
+}
+
+# docker/compose.dev.yml
+version: "3.9"
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: veggie
+    ports: ["5432:5432"]
+  redis:
+    image: redis:7
+    ports: ["6379:6379"]
+  api:
+    image: node:20
+    working_dir: /app
+    command: sh -lc "corepack enable && corepack prepare pnpm@9.0.0 --activate && pnpm i && pnpm -C apps/api prisma:migrate && pnpm -C apps/api prisma:seed && pnpm -C apps/api dev"
+    volumes:
+      - ..:/app
+    ports: ["4000:4000"]
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@db:5432/veggie
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: changeme123
+      API_PORT: 4000
+    depends_on: [db, redis]
+  web:
+    image: node:20
+    working_dir: /app
+    command: sh -lc "corepack enable && corepack prepare pnpm@9.0.0 --activate && pnpm i && pnpm -C apps/web dev"
+    volumes:
+      - ..:/app
+    ports: ["3000:3000"]
+    environment:
+      WEB_PORT: 3000
+      NEXT_PUBLIC_API_URL: http://localhost:4000
+    depends_on: [api]
+  worker:
+    image: node:20
+    working_dir: /app
+    command: sh -lc "corepack enable && corepack prepare pnpm@9.0.0 --activate && pnpm i && pnpm -C apps/worker dev"
+    volumes:
+      - ..:/app
+    environment:
+      REDIS_URL: redis://redis:6379
+    depends_on: [redis]
